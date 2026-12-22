@@ -6,6 +6,7 @@ mod editor;
 mod export;
 mod overlay;
 mod selection;
+mod settings;
 mod startup;
 mod toolbar;
 use std::ptr::{null, null_mut};
@@ -13,7 +14,7 @@ use windows_sys::{
     Win32::{
         Foundation::*,
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
-        UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
     },
     core::w,
 };
@@ -34,10 +35,10 @@ fn icon(hwnd: HWND, action: u32) -> bool {
             hIcon: LoadIconW(GetModuleHandleW(null()), std::ptr::without_provenance(1)),
             ..Default::default()
         };
-        let tip = concat!(
-            "FaShot ",
+        let tip = format!(
+            "FaShot {} · {} · Seleccionar área",
             env!("CARGO_PKG_VERSION"),
-            " · Ctrl + Mayús + F9 · Seleccionar área"
+            settings::label()
         );
         for (dest, c) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
             *dest = c
@@ -55,13 +56,13 @@ fn menu(hwnd: HWND) {
         }
         let mut pos = POINT::default();
         GetCursorPos(&mut pos);
-        let flags = match startup::setting(false) {
-            Ok(true) => MF_CHECKED,
-            Ok(false) => 0,
-            Err(()) => MF_GRAYED,
-        };
-        AppendMenuW(m, MF_STRING, 3, w!("Capturar área    Ctrl + Mayús + F9"));
-        AppendMenuW(m, flags, 1, w!("Iniciar con Windows"));
+        let caption: Vec<_> = format!("Capturar área\t{}", settings::label())
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        AppendMenuW(m, MF_STRING, 3, caption.as_ptr());
+        AppendMenuW(m, MF_STRING, 1, w!("Ajustes…"));
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
         AppendMenuW(m, MF_STRING, 2, w!("Salir"));
         SetForegroundWindow(hwnd);
         let id = TrackPopupMenu(
@@ -79,14 +80,7 @@ fn menu(hwnd: HWND) {
             3 => {
                 PostMessageW(hwnd, WM_APP + 2, 0, 0);
             }
-            1 if startup::setting(true).is_err() => {
-                MessageBoxW(
-                    hwnd,
-                    w!("No se pudo cambiar el inicio automático."),
-                    CLASS,
-                    MB_ICONERROR,
-                );
-            }
+            1 => settings::open(hwnd),
             2 => {
                 DestroyWindow(hwnd);
             }
@@ -108,14 +102,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return result;
         }
         match msg {
-            TRAY if matches!(lp as u32, WM_RBUTTONUP | WM_LBUTTONUP) => menu(hwnd),
-            _ if (msg == WM_HOTKEY && wp == 1) || msg == WM_APP + 2 => {
+            TRAY if !settings::is_open() && matches!(lp as u32, WM_RBUTTONUP | WM_LBUTTONUP) => {
+                menu(hwnd)
+            }
+            _ if (msg == WM_HOTKEY && settings::matches(wp)) || msg == WM_APP + 2 => {
                 if let Err(e) = overlay::start(hwnd) {
                     error(hwnd, e);
                 }
             }
             WM_DESTROY => {
-                UnregisterHotKey(hwnd, 1);
+                settings::release(hwnd);
                 icon(hwnd, NIM_DELETE);
                 PostQuitMessage(0);
             }
@@ -192,20 +188,15 @@ unsafe fn run() -> bool {
         if hwnd.is_null() {
             return false;
         }
+        let registered = settings::init(hwnd);
         if !icon(hwnd, NIM_ADD) {
             DestroyWindow(hwnd);
             return false;
         }
-        if RegisterHotKey(
-            hwnd,
-            1,
-            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
-            VK_F9 as u32,
-        ) == 0
-        {
+        if !registered {
             MessageBoxW(
                 hwnd,
-                w!("Atajo no disponible. FaShot sigue en la bandeja."),
+                w!("Atajo no disponible. Elige otro en Ajustes desde la bandeja de FaShot."),
                 CLASS,
                 MB_ICONWARNING,
             );

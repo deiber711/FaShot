@@ -69,6 +69,7 @@ pub fn start(hwnd: HWND) -> Result<(), &'static str> {
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
         InvalidateRect(hwnd, null(), 0);
+        crate::settings::pause(hwnd);
         UpdateWindow(hwnd);
     }
     Ok(())
@@ -80,6 +81,7 @@ fn hide(hwnd: HWND) {
             ReleaseCapture();
         }
         ShowWindow(hwnd, SW_HIDE);
+        crate::settings::resume(hwnd);
     }
 }
 

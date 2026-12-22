@@ -1,1 +1,17 @@
 1 ICON "fashot.ico"
+
+#pragma code_page(65001)
+2 DIALOGEX 0, 0, 262, 163
+STYLE 0x80C808C8
+CAPTION "Ajustes de FaShot"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "&Iniciar con Windows", 101, "Button", 0x50010003, 12, 10, 232, 14
+    GROUPBOX "Atajo de captura", 110, 10, 31, 242, 94
+    LTEXT "", 111, 21, 47, 219, 14, 0x80
+    PUSHBUTTON "&Cambiar atajo", 102, 21, 64, 105, 18
+    PUSHBUTTON "&Predeterminado", 106, 135, 64, 105, 18
+    LTEXT "Pulsa Cambiar atajo y presiona una tecla sola o junto con Ctrl, Mayús o Alt.", 112, 21, 90, 220, 30
+    DEFPUSHBUTTON "&Guardar", 1, 114, 134, 66, 19
+    PUSHBUTTON "Cancelar", 2, 186, 134, 66, 19
+END

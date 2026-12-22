@@ -1,6 +1,6 @@
 [package]
 name = "fashot"
-version = "0.5.1"
+version = "0.5.3"
 edition = "2024"
 
 [dependencies]
@@ -11,4 +11,3 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
-

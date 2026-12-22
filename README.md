@@ -4,16 +4,30 @@
 
 **FaShot** es una aplicación de escritorio para Windows que te permite recortar una zona de la pantalla, anotarla y copiarla o guardarla como PNG. Está escrita en Rust con APIs nativas de Windows y funciona desde la bandeja del sistema.
 
-La versión actual es **0.5.1**, para **Windows 10 x64 (1703 o posterior) y Windows 11 x64**.
+La versión actual es **0.5.3**, para **Windows 10 x64 (1703 o posterior) y Windows 11 x64**.
+
+[Descargar FaShot para Windows x64](https://github.com/deiber711/FaShot/releases/latest/download/fashot.exe) · [Ver versiones y notas](https://github.com/deiber711/FaShot/releases)
+
+**El atajo de captura es personalizable.** Puedes usar una tecla como F8 o una combinación como Ctrl + Alt + K. Para cambiarlo, abre **Ajustes → Cambiar atajo** desde la bandeja y pulsa las teclas que quieras usar.
 
 ## Cómo usarlo
 
 1. Abre `fashot.exe`. Su icono aparecerá junto al reloj, posiblemente entre los iconos ocultos.
-2. Pulsa **Ctrl + Mayús + F9** o haz clic derecho en el icono y elige **Capturar área**.
+2. Pulsa tu atajo de captura (por defecto **Ctrl + Mayús + F9**) o haz clic derecho en el icono y elige **Capturar área**.
 3. Arrastra sobre la imagen congelada del escritorio. Puedes mover el recorte desde el interior o cambiar su tamaño desde los bordes y las esquinas. Con **Ctrl + A** seleccionas todo el escritorio, incluidos los monitores conectados.
 4. Si quieres hacer anotaciones, elige una herramienta en la barra. Luego copia la imagen al portapapeles o guárdala como PNG.
 
-Desde el menú de la bandeja también puedes activar o desactivar **Iniciar con Windows** para tu cuenta y cerrar el programa con **Salir**.
+## Ajustes
+
+Abre **Ajustes** desde el icono de la bandeja. Allí puedes activar **Iniciar con Windows** y cambiar el atajo de captura.
+
+1. Pulsa **Cambiar atajo**.
+2. Presiona la tecla elegida, por ejemplo **F8**. Para una combinación, mantén pulsados Ctrl, Mayús o Alt y pulsa la tecla principal.
+3. Comprueba el resultado y pulsa **Guardar**. El cambio se aplica al instante y se guarda para tu cuenta.
+
+**Esc** interrumpe la asignación. **Predeterminado** recupera Ctrl + Mayús + F9 al guardar. Si Windows o una aplicación reservan el nuevo atajo, FaShot conserva el anterior. Algunas teclas como Impr Pant pueden ser interceptadas antes de llegar a FaShot. F12 y las combinaciones con la tecla Windows están excluidas.
+
+La detección solo funciona mientras el botón de asignación tiene el foco. Se guarda el código de tecla virtual de Windows y los modificadores. El atajo global se pausa mientras editas una captura.
 
 ## Herramientas de edición
 
