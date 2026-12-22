@@ -1,11 +1,5 @@
 use super::{Area, Frame, Mark, Tool, flush, span};
-use windows_sys::{
-    Win32::{
-        Foundation::{POINT, SIZE},
-        Graphics::Gdi::*,
-    },
-    core::w,
-};
+use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::*};
 
 impl Mark {
     pub(super) fn render(&self, dc: HDC, frame: &mut Frame) -> Result<(), &'static str> {
@@ -20,14 +14,18 @@ impl Mark {
             }
             Ok(())
         } else {
-            self.draw(dc, false)?;
+            self.draw(dc, None)?;
             flush()
         }
     }
 
     // El mismo dibujo sirve para la vista previa y la DIB. El recorte se
     // fija al crear la anotación, aunque cambie la selección posteriormente.
-    pub(super) fn draw(&self, dc: HDC, preview: bool) -> Result<(), &'static str> {
+    pub(super) fn draw(
+        &self,
+        dc: HDC,
+        preview: Option<super::text::Cursor>,
+    ) -> Result<(), &'static str> {
         let a = self.bounds;
         let text = self.style.tool == Tool::Text;
         let outline = matches!(self.style.tool, Tool::Highlight | Tool::Mosaic);
@@ -43,22 +41,7 @@ impl Mark {
                 return Err("No se pudo preparar el dibujo.");
             }
             let obj = if text {
-                CreateFontW(
-                    -self.font_size(),
-                    0,
-                    0,
-                    0,
-                    FW_SEMIBOLD as i32,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET as _,
-                    0,
-                    0,
-                    ANTIALIASED_QUALITY as _,
-                    0,
-                    w!("Segoe UI"),
-                )
+                self.font()
             } else {
                 CreatePen(PS_SOLID, if outline { 2 } else { self.style.weight }, color)
             };
@@ -95,12 +78,17 @@ impl Mark {
                         let count = self.text.len() as i32;
                         let printed =
                             count == 0 || TextOutW(dc, a.l, a.t, self.text.as_ptr(), count) != 0;
-                        if preview {
-                            let mut size = SIZE::default();
-                            if count > 0 {
-                                GetTextExtentPoint32W(dc, self.text.as_ptr(), count, &mut size);
-                            }
-                            PatBlt(dc, a.l + size.cx, a.t, 2, self.font_size() + 4, DSTINVERT);
+                        if let Some(cursor) = preview {
+                            let x = |i| a.l + super::text::width(dc, &self.text[..i]);
+                            let (l, r) = (x(cursor.anchor), x(cursor.head));
+                            PatBlt(
+                                dc,
+                                l.min(r).min(a.r - 2),
+                                a.t,
+                                (l - r).abs().max(2),
+                                self.font_size() + 4,
+                                DSTINVERT,
+                            );
                         }
                         printed
                     }

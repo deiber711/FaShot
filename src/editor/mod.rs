@@ -1,4 +1,5 @@
 mod drawing;
+mod text;
 mod tiles;
 use crate::{capture::Frame, selection::Area};
 use std::ptr::null_mut;
@@ -38,6 +39,7 @@ impl Default for Style {
     }
 }
 
+#[derive(Clone)]
 struct Mark {
     style: Style,
     clip: Area,
@@ -108,13 +110,26 @@ impl Mark {
     }
 }
 
+// Una revisión conserva solo la línea anterior y su posición en el historial.
+struct Revision {
+    depth: usize,
+    index: usize,
+    text: Vec<u16>,
+}
+enum Redo {
+    Add(Mark),
+    Edit(Revision),
+}
 pub struct Editor {
+    editing: Option<usize>,
+    revisions: Vec<Revision>,
+    cursor: text::Cursor,
     pub frame: Frame,
     dc: HDC,
     pub style: Style,
     draft: Option<Mark>,
     done: Vec<Mark>,
-    undone: Vec<Mark>,
+    undone: Vec<Redo>,
     original: Original,
 }
 impl Drop for Editor {
@@ -138,6 +153,9 @@ impl Editor {
             dc,
             style: Style::default(),
             draft: None,
+            editing: None,
+            revisions: Vec::new(),
+            cursor: text::Cursor::default(),
             done: Vec::new(),
             undone: Vec::new(),
             original: Original::default(),
@@ -167,6 +185,7 @@ impl Editor {
         if !clip.contains(x, y) || self.style.tool == Tool::Select || self.active() {
             return None;
         }
+        self.cursor = text::Cursor::default();
         let p = POINT { x, y };
         let mut m = Mark {
             style: self.style,
@@ -209,28 +228,60 @@ impl Editor {
         m.bounds = m.region();
         Some(prev.union(m.bounds))
     }
-    pub fn character(&mut self, ch: u16) -> Option<Area> {
-        if !self.typing() {
-            return None;
-        }
-        let m = self.draft.as_mut()?;
-        match ch {
-            8 => {
-                if let Some(0xdc00..=0xdfff) = m.text.pop()
-                    && matches!(m.text.last(), Some(0xd800..=0xdbff))
-                {
-                    m.text.pop();
-                }
+
+    fn replay(&mut self, skip: Option<usize>) -> Result<(), &'static str> {
+        flush()?;
+        self.original.restore(&mut self.frame);
+        for (i, m) in self.done.iter().enumerate() {
+            if Some(i) != skip {
+                m.render(self.dc, &mut self.frame)?;
             }
-            32..=65535 if m.text.len() < 4096 => m.text.push(ch),
-            _ => return None,
         }
-        Some(m.bounds)
+        Ok(())
     }
-    pub fn cancel(&mut self) -> Option<Area> {
-        self.draft.take().map(|m| m.bounds)
+    fn swap_revision(&mut self, r: &mut Revision) -> Result<Area, &'static str> {
+        std::mem::swap(&mut self.done[r.index].text, &mut r.text);
+        if let Err(e) = self.replay(None) {
+            std::mem::swap(&mut self.done[r.index].text, &mut r.text);
+            return Err(e);
+        }
+        Ok(self.done[r.index].bounds)
+    }
+    pub fn cancel(&mut self) -> Result<Option<Area>, &'static str> {
+        if self.editing.is_some() {
+            self.replay(None)?;
+            self.editing = None;
+        }
+        Ok(self.draft.take().map(|m| m.bounds))
     }
     pub fn finish(&mut self) -> Result<Option<Area>, &'static str> {
+        if let Some(index) = self.editing {
+            let Some(draft) = self.draft.as_mut() else {
+                return Ok(None);
+            };
+            if self.done[index].text == draft.text {
+                return self.cancel();
+            }
+            let mut r = Revision {
+                depth: self.done.len(),
+                index,
+                text: std::mem::take(&mut draft.text),
+            };
+            let dirty = match self.swap_revision(&mut r) {
+                Ok(a) => a,
+                Err(e) => {
+                    if let Some(m) = self.draft.as_mut() {
+                        m.text = r.text;
+                    }
+                    return Err(e);
+                }
+            };
+            self.revisions.push(r);
+            self.editing = None;
+            self.draft = None;
+            self.undone.clear();
+            return Ok(Some(dirty));
+        }
         let Some(mark) = self.draft.take() else {
             return Ok(None);
         };
@@ -253,19 +304,29 @@ impl Editor {
     }
     pub fn undo(&mut self) -> Result<Option<Area>, &'static str> {
         if self.active() {
-            return Ok(self.cancel());
+            return self.cancel();
+        }
+        if self
+            .revisions
+            .last()
+            .is_some_and(|r| r.depth == self.done.len())
+            && let Some(mut r) = self.revisions.pop()
+        {
+            let result = self.swap_revision(&mut r);
+            if result.is_ok() {
+                self.undone.push(Redo::Edit(r))
+            } else {
+                self.revisions.push(r)
+            }
+            return result.map(Some);
         }
         let Some(last) = self.done.last() else {
             return Ok(None);
         };
         let dirty = last.bounds;
-        flush()?;
-        self.original.restore(&mut self.frame);
-        for m in &self.done[..self.done.len() - 1] {
-            m.render(self.dc, &mut self.frame)?;
-        }
+        self.replay(Some(self.done.len() - 1))?;
         if let Some(m) = self.done.pop() {
-            self.undone.push(m)
+            self.undone.push(Redo::Add(m))
         }
         if self.done.is_empty() {
             self.original = Original::default();
@@ -276,11 +337,21 @@ impl Editor {
         if self.active() {
             return Ok(None);
         }
-        let Some(m) = self.undone.pop() else {
-            return Ok(None);
+        let m = match self.undone.pop() {
+            None => return Ok(None),
+            Some(Redo::Add(m)) => m,
+            Some(Redo::Edit(mut r)) => {
+                let result = self.swap_revision(&mut r);
+                if result.is_ok() {
+                    self.revisions.push(r)
+                } else {
+                    self.undone.push(Redo::Edit(r))
+                }
+                return result.map(Some);
+            }
         };
         if let Err(e) = self.apply(&m) {
-            self.undone.push(m);
+            self.undone.push(Redo::Add(m));
             return Err(e);
         }
         let dirty = m.bounds;
@@ -289,7 +360,7 @@ impl Editor {
     }
     pub fn preview(&self, dc: HDC) {
         if let Some(m) = &self.draft {
-            let _ = m.draw(dc, true);
+            let _ = m.draw(dc, Some(self.cursor));
         }
     }
 }

@@ -476,6 +476,8 @@ fn controls_roundtrip() {
         let mut state = [0u8; 256];
         state[VK_CONTROL as usize] = 128;
         state[VK_MENU as usize] = 128;
+        state[VK_LCONTROL as usize] = 128;
+        state[VK_LMENU as usize] = 128;
         assert_ne!(SetKeyboardState(state.as_ptr()), 0);
         SendMessageW(button, WM_SYSKEYDOWN, VK_K as usize, 0);
         assert_ne!(SetKeyboardState(original.as_ptr()), 0);

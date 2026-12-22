@@ -355,17 +355,45 @@ impl View {
         {
             return;
         }
+        if self.editor.borrow().typing() {
+            let dirty = self
+                .editor
+                .borrow_mut()
+                .point_text(x, Some(y), unsafe { GetKeyState(VK_SHIFT as i32) < 0 });
+            if dirty.is_some() {
+                unsafe {
+                    SetCapture(hwnd);
+                }
+                invalidate(hwnd, dirty);
+                return;
+            }
+        }
         if self.editor.borrow().active() && !self.finish(hwnd) {
             return;
         }
         let tool = self.editor.borrow().style.tool;
         if a.valid() && tool != Tool::Select {
+            if tool == Tool::Text {
+                let result = self.editor.borrow_mut().reopen(a, x, y);
+                match result {
+                    Ok(Some(r)) => {
+                        unsafe {
+                            SetCapture(hwnd);
+                        }
+                        self.refresh(hwnd, Some(r));
+                        return;
+                    }
+                    Err(e) => {
+                        crate::error(hwnd, e);
+                        return;
+                    }
+                    Ok(None) => {}
+                }
+            }
             let dirty = self.editor.borrow_mut().begin(a, x, y);
             if dirty.is_some() {
-                if tool != Tool::Text {
-                    unsafe {
-                        SetCapture(hwnd);
-                    }
+                unsafe {
+                    SetCapture(hwnd);
                 }
                 self.refresh(hwnd, dirty);
             }
@@ -388,7 +416,15 @@ impl View {
             let e = self.editor.borrow();
             e.active() && !e.typing()
         };
-        if drawing {
+        if self.editor.borrow().typing() && unsafe { GetCapture() == hwnd } {
+            let dirty = self.editor.borrow_mut().point_text(x, None, true);
+            invalidate(hwnd, dirty);
+            if up {
+                unsafe {
+                    ReleaseCapture();
+                }
+            }
+        } else if drawing {
             invalidate(hwnd, self.editor.borrow_mut().extend(x, y));
             if up {
                 self.finish(hwnd);
@@ -441,7 +477,14 @@ impl View {
         let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) < 0 };
         let shift = unsafe { GetKeyState(VK_SHIFT as i32) < 0 };
         if key == VK_ESCAPE {
-            let cancelled = self.editor.borrow_mut().cancel();
+            let result = self.editor.borrow_mut().cancel();
+            let cancelled = match result {
+                Ok(d) => d,
+                Err(e) => {
+                    crate::error(hwnd, e);
+                    return;
+                }
+            };
             if cancelled.is_some() {
                 self.refresh(hwnd, cancelled);
                 unsafe {
@@ -464,6 +507,13 @@ impl View {
         let typing = self.editor.borrow().typing();
         if !typing && self.editor.borrow().active() {
             return;
+        }
+        if typing {
+            let dirty = self.editor.borrow_mut().text_key(key, shift, ctrl);
+            if dirty.is_some() {
+                invalidate(hwnd, dirty);
+                return;
+            }
         }
         if key == VK_TAB && !repeat {
             self.hover.set(None);
@@ -528,9 +578,9 @@ pub fn handle(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         WM_CAPTURECHANGED => {
             v.drag.set(None);
             if !v.editor.borrow().typing() {
-                let dirty = v.editor.borrow_mut().cancel();
-                if dirty.is_some() {
-                    v.refresh(hwnd, dirty);
+                let result = v.editor.borrow_mut().cancel();
+                if !matches!(result, Ok(None)) {
+                    v.update(hwnd, result);
                 }
             }
         }
@@ -544,6 +594,12 @@ pub fn handle(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> Option<isize> {
                 v.perform(hwnd, Action::Copy);
             } else {
                 v.down(hwnd, x, y);
+                if v.editor.borrow().typing() && v.action_at(x, y).is_none() {
+                    unsafe {
+                        ReleaseCapture();
+                    }
+                    invalidate(hwnd, v.editor.borrow_mut().text_key(VK_A, false, true));
+                }
             }
         }
         _ => return None,
@@ -644,6 +700,15 @@ mod tests {
         }
         handle(hwnd, WM_KEYDOWN, VK_RETURN as _, 0);
         assert!(!view.editor.borrow().typing());
+        // Reabrir la línea por posición, seleccionar un fragmento y cancelar.
+        let original = view.editor.borrow().frame.pixels().to_vec();
+        view.down(hwnd, 99, 94);
+        assert!(view.editor.borrow().typing());
+        view.pointer(hwnd, 152, 94, false);
+        view.pointer(hwnd, 152, 94, true);
+        handle(hwnd, WM_CHAR, 88, 0);
+        handle(hwnd, WM_KEYDOWN, VK_ESCAPE as _, 0);
+        assert!(view.editor.borrow().frame.pixels() == original);
         click(88 * 3 + 30, 12);
         click(14, 53);
         stroke(80, 77, 259, 138);

@@ -107,7 +107,7 @@ fn cancel_and_reuse_original() {
     let orig = e.frame.pixels().to_vec();
     e.begin(CLIP, 12, 8);
     e.extend(200, 120);
-    e.cancel();
+    e.cancel().unwrap();
     assert!(e.frame.pixels() == orig);
     for _ in 0..10 {
         e.begin(CLIP, 12, 8);
@@ -181,4 +181,98 @@ fn sparse_4k_shapes() {
         e.undo().unwrap();
         assert!(e.frame.pixels() == original);
     }
+}
+
+#[test]
+fn revise_text_under_later_marks() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut e = create(217, 149);
+    apply(&mut e, Tool::Text);
+    apply(&mut e, Tool::Mosaic);
+    let before = e.frame.pixels().to_vec();
+    e.style.tool = Tool::Text;
+    assert!(e.reopen(CLIP, 190, 34).unwrap().is_none());
+    assert!(e.reopen(CLIP, 25, 34).unwrap().is_some());
+    assert_eq!(e.cursor.head, 0);
+    e.point_text(208, None, true).unwrap();
+    assert_eq!(e.cursor.head, e.draft.as_ref().unwrap().text.len());
+    for ch in "Test".encode_utf16() {
+        e.character(ch);
+    }
+    e.text_key(VK_HOME, false, false);
+    e.text_key(VK_RIGHT, false, false);
+    e.text_key(VK_RIGHT, true, false);
+    e.character('o' as u16);
+    e.text_key(VK_DELETE, false, false);
+    e.finish().unwrap();
+    assert_eq!(String::from_utf16_lossy(&e.done[0].text), "Tot");
+    let revised = e.frame.pixels().to_vec();
+    assert!(before != revised);
+    apply(&mut e, Tool::Arrow);
+    e.undo().unwrap();
+    assert!(e.frame.pixels() == revised);
+    e.undo().unwrap();
+    assert!(e.frame.pixels() == before);
+    e.redo().unwrap();
+    assert!(e.frame.pixels() == revised);
+    e.style.tool = Tool::Text;
+    e.reopen(CLIP, 26, 34).unwrap().unwrap();
+    e.text_key(VK_A, false, true);
+    e.character(8);
+    e.cancel().unwrap();
+    assert!(e.frame.pixels() == revised);
+    e.reopen(CLIP, 26, 34).unwrap().unwrap();
+    e.text_key(VK_A, false, true);
+    e.text_key(VK_DELETE, false, false);
+    e.finish().unwrap();
+    assert!(e.done[0].text.is_empty());
+    e.undo().unwrap();
+    assert!(e.frame.pixels() == revised);
+}
+
+#[test]
+fn cursor_skips_surrogate_pairs() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut e = create(217, 149);
+    e.style.tool = Tool::Text;
+    e.begin(CLIP, 20, 25);
+    for c in "a🔍b".encode_utf16() {
+        e.character(c);
+    }
+    e.text_key(VK_LEFT, false, false);
+    e.text_key(VK_LEFT, true, false);
+    e.character(8);
+    assert_eq!(
+        String::from_utf16_lossy(&e.draft.as_ref().unwrap().text),
+        "ab"
+    );
+}
+
+#[test]
+#[ignore = "Medición de reedición en release"]
+fn benchmark_reopen() {
+    use std::time::Instant;
+    let mut e = create(1920, 1080);
+    for _ in 0..119 {
+        apply(&mut e, Tool::Box);
+    }
+    apply(&mut e, Tool::Text);
+    let mut edits = Vec::new();
+    for i in 0..100 {
+        let start = Instant::now();
+        e.reopen(CLIP, 25, 34).unwrap().unwrap();
+        e.text_key(
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_DELETE,
+            false,
+            false,
+        );
+        e.character(if i % 2 == 0 { 65 } else { 66 });
+        e.finish().unwrap();
+        edits.push(start.elapsed());
+    }
+    edits.sort_unstable();
+    println!(
+        "Reabrir, reemplazar y confirmar en 1080p con 120 anotaciones. p50 {:?}, p95 {:?}",
+        edits[49], edits[94]
+    );
 }
